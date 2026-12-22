@@ -45,6 +45,7 @@ def _system_health(data: dict[str, Any]) -> int:
 class RadiusStackSensorDescription(SensorEntityDescription):
     value_fn: Callable[[dict[str, Any]], Any]
     attributes_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    global_only: bool = False
 
 
 def _overview_count(key: str) -> Callable[[dict[str, Any]], Any]:
@@ -81,15 +82,19 @@ SENSOR_DESCRIPTIONS: list[RadiusStackSensorDescription] = [
     RadiusStackSensorDescription(key="downstream_requests", name="Downstream Requests Today", icon="mdi:swap-horizontal", state_class=SensorStateClass.MEASUREMENT, value_fn=lambda d: downstream_totals(d.get(DATA_DOWNSTREAM_STATS, {}))["requests"], attributes_fn=lambda d: downstream_totals(d.get(DATA_DOWNSTREAM_STATS, {}))),
     RadiusStackSensorDescription(key="nas_auth", name="NAS Authentications Today", icon="mdi:router-wireless", state_class=SensorStateClass.MEASUREMENT, value_fn=lambda d: nas_totals(d.get(DATA_NAS_STATS, {}))["auth"], attributes_fn=lambda d: nas_totals(d.get(DATA_NAS_STATS, {}))),
     RadiusStackSensorDescription(key="nas_active_sessions", name="NAS Active Sessions", icon="mdi:wifi", state_class=SensorStateClass.MEASUREMENT, value_fn=lambda d: nas_totals(d.get(DATA_NAS_STATS, {}))["active"]),
-    RadiusStackSensorDescription(key="healthy_containers", name="Healthy Containers", icon="mdi:server-network", state_class=SensorStateClass.MEASUREMENT, value_fn=_system_health),
-    RadiusStackSensorDescription(key="unhealthy_containers", name="Unhealthy Containers", icon="mdi:server-network-off", state_class=SensorStateClass.MEASUREMENT, value_fn=lambda d: len(_system_containers(d)) - _system_health(d)),
+    RadiusStackSensorDescription(key="healthy_containers", name="Healthy Containers", icon="mdi:server-network", state_class=SensorStateClass.MEASUREMENT, value_fn=_system_health, global_only=True),
+    RadiusStackSensorDescription(key="unhealthy_containers", name="Unhealthy Containers", icon="mdi:server-network-off", state_class=SensorStateClass.MEASUREMENT, value_fn=lambda d: len(_system_containers(d)) - _system_health(d), global_only=True),
 ]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator: RadiusStackCoordinator = hass.data[DOMAIN][entry.entry_id]
     host, port = entry.data[CONF_HOST], entry.data[CONF_PORT]
-    entities: list[SensorEntity] = [RadiusStackSensor(coordinator, desc, host, port, entry.entry_id) for desc in SENSOR_DESCRIPTIONS]
+    entities: list[SensorEntity] = [
+        RadiusStackSensor(coordinator, desc, host, port, entry.entry_id)
+        for desc in SENSOR_DESCRIPTIONS
+        if coordinator.api.is_global or not desc.global_only
+    ]
     for nas in coordinator.data.get(DATA_NAS, []):
         if nas.get("id") is not None: entities.append(RadiusStackStatsSensor(coordinator, host, port, entry.entry_id, "nas", nas))
     for destination in coordinator.data.get(DATA_DOWNSTREAM, []):

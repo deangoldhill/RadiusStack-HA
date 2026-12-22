@@ -22,10 +22,16 @@ class RadiusStackApi:
 
     def __init__(self, host: str, port: int, api_key: str, tenant_id: int | None, session: aiohttp.ClientSession) -> None:
         self._base = f"http://{host}:{port}"
+        self._tenant_id = tenant_id
         self._headers = {"X-API-Key": api_key, "Accept": "application/json"}
         if tenant_id is not None:
             self._headers["X-Tenant-ID"] = str(tenant_id)
         self._session = session
+
+    @property
+    def is_global(self) -> bool:
+        """Global-only endpoints depend on entry scope, not API-key privileges."""
+        return self._tenant_id is None
 
     async def _post(self, path: str) -> Any:
         try:
@@ -62,7 +68,11 @@ class RadiusStackApi:
     async def get_active_sessions(self) -> list[dict[str, Any]]:
         data = await self._get("/api/sessions/active", {"limit": "500"})
         return data if isinstance(data, list) else []
-    async def get_system_status(self) -> dict[str, Any]: return await self._get("/api/system/status")
+    async def get_system_status(self) -> dict[str, Any] | list[dict[str, Any]]:
+        """Do not poll platform-wide status from a tenant-scoped entry."""
+        if not self.is_global:
+            return {}
+        return await self._get("/api/system/status")
     async def get_users(self) -> list[dict[str, Any]]:
         data = await self._get("/api/users")
         return data if isinstance(data, list) else []
@@ -75,4 +85,8 @@ class RadiusStackApi:
     async def get_depleted_allocations(self) -> dict[str, Any]: return await self._get("/api/reports/depleted-allocations", {"view": "summary"})
     async def get_nas_stats(self, nas_id: int) -> dict[str, Any]: return await self._get(f"/api/nas/{nas_id}/stats", {"window": "day"})
     async def get_downstream_stats(self, destination_id: int) -> dict[str, Any]: return await self._get(f"/api/downstream-destinations/{destination_id}/stats", {"window": "day"})
-    async def restart_container(self, container_name: str) -> dict[str, Any]: return await self._post(f"/api/system/restart/{container_name}")
+    async def restart_container(self, container_name: str) -> dict[str, Any]:
+        """Keep container controls Global-only without changing request scope."""
+        if not self.is_global:
+            raise RadiusStackAuthError("Container controls require a Global integration entry")
+        return await self._post(f"/api/system/restart/{container_name}")

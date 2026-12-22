@@ -23,6 +23,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: RadiusStackCoordinator = hass.data[DOMAIN][entry.entry_id]
+    if not coordinator.api.is_global:
+        async_add_entities([])
+        return
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
 
